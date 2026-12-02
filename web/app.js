@@ -1036,12 +1036,12 @@ function drawBoard(c, bd) {
 }
 
 // ---------------------------------------------------------------- build: i siti dentro l'app
-const SITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/build-guides'], ['d4builds', 'D4Builds', 'https://d4builds.gg/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/builds']];
-const siteOf = u => /maxroll\.gg/.test(u) ? 'maxroll' : /d4builds\.gg/.test(u) ? 'd4builds' : /mobalytics\.gg/.test(u) ? 'mobalytics' : '';
+const SITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/build-guides'], ['d4builds', 'D4Builds', 'https://d4builds.gg/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/builds'], ['infinity', 'InfinityBuilds', 'https://infinitybuilds.gg/']];
+const siteOf = u => /maxroll\.gg/.test(u) ? 'maxroll' : /d4builds\.gg/.test(u) ? 'd4builds' : /mobalytics\.gg/.test(u) ? 'mobalytics' : /infinitybuilds\.gg/.test(u) ? 'infinity' : '';
 var BR = { url: '', timer: 0, ro: null, sideFor: '', openUrl: '' };
 function browserHide() { clearInterval(BR.timer); BR.ro?.disconnect(); BR.ro = null; fetch('/api/browser?op=hide').catch(() => { }); }
 async function browserCall(op, extra = '') { const r = await fetch('/api/browser?op=' + op + extra); if (!r.ok) throw new Error('browser non disponibile'); return r.json(); }
-const TIERSITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/tierlists/endgame-tier-list'], ['d4builds', 'D4Builds', 'https://d4builds.gg/tierlist/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/tier-list']];
+const TIERSITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/tierlists/endgame-tier-list'], ['d4builds', 'D4Builds', 'https://d4builds.gg/tierlist/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/tier-list'], ['infinity', 'InfinityBuilds', 'https://infinitybuilds.gg/']];
 PAGES.build = main => browserPage(main, SITES, 'browserHome');
 PAGES.tier = main => browserPage(main, TIERSITES, 'tierHome');
 async function browserPage(main, SITES, homeKey) {
@@ -1112,6 +1112,8 @@ async function browserSide(url, title) {
   const box = $('#bside'); if (!box) return;
   const site = siteOf(url);
   const isBuild = /maxroll\.gg\/d4\/(build-guides|planner)\/[^/?#]+/.test(url) || /d4builds\.gg\/builds\/[^/?#]+/.test(url) || /mobalytics\.gg\/diablo-4\/builds\/[^/?#]+\/[^/?#]+/.test(url);
+  const generic = site === 'infinity' && !/^https?:\/\/[^/]+\/?$/.test(url);
+  if (generic) return browserSideText(url, title);
   if (!isBuild) { box.innerHTML = `<div class="bsh"><div class="lbl">Da farmare</div><div class="muted" style="font-size:12.5px;line-height:1.5">Apri la pagina di una build${site ? '' : ' su Maxroll, D4Builds o Mobalytics'}: qui vedrai gli oggetti che ti servono e dove trovarli, con il pulsante per metterli nell'overlay in gioco.</div></div>`; return; }
   box.innerHTML = `<div class="bsh"><div class="lbl">Leggo la build…</div><div class="skel" style="height:220px"></div></div>`;
   await loadLootIdx();
@@ -1124,7 +1126,7 @@ async function browserSide(url, title) {
     if (b) view = await viewOf(b);
     else if (mx) { view = viewFromFull(await getFull('mx:' + mx, '/api/fullbuild?mx=' + encodeURIComponent(mx))); b = { url, title: (title || '').split('|')[0].trim(), src: 'Maxroll', profile: mx }; }
     else { view = viewFromFull(await getFull('u:' + url, '/api/fullbuild?u=' + encodeURIComponent(url))); b = { url, title: (title || '').split('|')[0].trim(), src: site }; }
-  } catch (e) { if (keyU(url) === BR.sideFor) box.innerHTML = `<div class="bsh"><div class="lbl">Da farmare</div><div class="muted" style="font-size:12.5px">Non riesco ancora a leggere questa build (${esc(e.message)}). Se è nuova, Hellrise la scarica alla prossima raccolta.</div></div>`; return; }
+  } catch (e) { if (keyU(url) === BR.sideFor) return browserSideText(url, title); if (false) box.innerHTML = `<div class="bsh"><div class="lbl">Da farmare</div><div class="muted" style="font-size:12.5px">Non riesco ancora a leggere questa build (${esc(e.message)}). Se è nuova, Hellrise la scarica alla prossima raccolta.</div></div>`; return; }
   if (keyU(url) !== BR.sideFor) return;
   const ui = S.ui.bside ||= {};
   const vi = Math.min(ui[keyU(url)] || 0, view.variants.length - 1);
@@ -1143,6 +1145,44 @@ async function browserSide(url, title) {
   $('#bspin').onclick = async () => { if (isPinned(b.url)) await unpinBuild(); else await pinBuild(b, view, v); BR.sideFor = ''; };
   $$('.bsr button', box).forEach(btn => btn.onclick = async () => { const r = rows[+btn.dataset.i]; await lootToggle(r); BR.sideFor = ''; });
   $('#bsall')?.addEventListener('click', async () => { await lootAdd(rows); BR.sideFor = ''; });
+}
+// qualsiasi sito: legge il testo della pagina e cerca i nomi di unici e mitici
+async function browserSideText(url, title) {
+  const box = $('#bside'); if (!box) return;
+  box.innerHTML = `<div class="bsh"><div class="lbl">Leggo la pagina…</div><div class="skel" style="height:160px"></div></div>`;
+  await loadLootIdx();
+  let rows = [];
+  for (let tries = 0; tries < 4 && !rows.length; tries++) { // le pagine che si caricano a pezzi: si riprova
+    if (tries) await new Promise(r => setTimeout(r, 1500));
+    if (keyU(url) !== BR.sideFor) return;
+    let text = '';
+    try { text = (await api('/api/browser?op=text')).text || ''; } catch { }
+    rows = textFarmRows(text);
+  }
+  if (keyU(url) !== BR.sideFor) return;
+  const inOv = new Set((S.st.settings.overlay?.loot || []).map(x => norm(x.n)));
+  box.innerHTML = `<div class="bsh"><b class="bst">${esc((title || '').split(/[|–]/)[0].trim() || 'Questa pagina')}</b>
+    <div class="muted" style="font-size:11.5px;margin:4px 0 10px">Oggetti trovati leggendo la pagina</div>
+    <div class="lbl" style="display:flex;align-items:center">Da farmare · ${rows.length}<span class="sp"></span>${rows.length ? `<button class="btn sm ghost" id="bsall">+ tutti nell'overlay</button>` : ''}</div>
+    <div class="bsrows">${rows.map((r, i) => `<div class="bsr"><div><b class="k-${r.kind}">${esc(r.name)}</b><small>${esc(r.slot)}</small><span>${esc(r.where || 'drop casuale nelle attività di fine gioco')}</span></div><button class="btn sm ${inOv.has(norm(r.name)) ? 'pri' : 'ghost'}" data-i="${i}">${inOv.has(norm(r.name)) ? '✓' : '+'}</button></div>`).join('') || '<div class="muted" style="font-size:12.5px">Non trovo unici o mitici in questa pagina. Apri la pagina di una build.</div>'}</div></div>`;
+  $$('.bsr button', box).forEach(btn => btn.onclick = async () => { await lootToggle(rows[+btn.dataset.i]); BR.sideFor = ''; });
+  $('#bsall')?.addEventListener('click', async () => { await lootAdd(rows); BR.sideFor = ''; });
+}
+function textFarmRows(text) {
+  if (!text || !S.lootIdx) return [];
+  const flat = x => norm(x).replace(/[^a-z0-9']+/g, ' ').trim();
+  const T = ' ' + flat(text) + ' ';
+  const out = [], seen = new Set();
+  for (const [k0, it] of Object.entries(S.lootIdx)) {
+    const k = flat(k0);
+    if (!k || k.length < 5 || it.mat || seen.has(it)) continue;
+    if (T.includes(' ' + k + ' ')) {
+      seen.add(it);
+      const where = [...new Set(it.sources.map(x => S.lootBoss?.[x.boss]?.name).filter(Boolean))].slice(0, 3).join(' · ');
+      out.push({ name: nm(it.name, it.en), slot: it.type || '', where, kind: it.mythic ? 'mythic' : 'unique' });
+    }
+  }
+  return out.sort((a, b) => (b.kind === 'mythic') - (a.kind === 'mythic'));
 }
 function browserFarmRows(view, v) {
   const out = [], seen = new Set();

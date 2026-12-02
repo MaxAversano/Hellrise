@@ -167,6 +167,10 @@ func setupAPI(mux *http.ServeMux) {
 	mux.HandleFunc("/api/browser", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		atoi := func(k string) int32 { v, _ := strconv.Atoi(q.Get(k)); return int32(v) }
+		if q.Get("op") == "text" {
+			jsonOut(w, map[string]string{"text": browserText()})
+			return
+		}
 		ops := map[string]int{"show": brShow, "hide": brHide, "back": brBack, "fwd": brFwd, "reload": brReload, "state": brState, "nav": brNav}
 		op, ok := ops[q.Get("op")]
 		if !ok {

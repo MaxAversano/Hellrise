@@ -47,3 +47,5 @@ type BrowserState struct {
 func browserOp(op int, u string, r rect) (BrowserState, bool) { return BrowserState{}, false }
 
 type rect struct{ l, t, r, b int32 }
+
+func browserText() string { return "" }

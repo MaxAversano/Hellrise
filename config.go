@@ -202,4 +202,5 @@ const (
 	brReload
 	brState
 	brNav
+	brText
 )

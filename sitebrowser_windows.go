@@ -7,10 +7,12 @@ package main
 // di Hellrise, quindi non tocca i browser installati.
 
 import (
+	"encoding/json"
 	"log"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -123,6 +125,11 @@ func brHandle(op int, lp uintptr) uintptr {
 		if req.URL != "" {
 			brNavigate(br.wv, req.URL)
 		}
+	case brText:
+		if !brStartText() {
+			req.Done = false
+		}
+		return 0
 	case brHide:
 		br.visible = false
 		if br.ctrl != 0 {
@@ -220,4 +227,58 @@ func brCreate() {
 	})
 	br.keep = append(br.keep, ctrlH)
 	comCall(wvEnv, 3, wvHwnd, uintptr(unsafe.Pointer(ctrlH))) // CreateCoreWebView2Controller
+}
+
+// testo della pagina aperta (per capire quali oggetti usa una build su qualsiasi sito)
+var brTextCh = make(chan string, 1)
+
+func brStartText() bool {
+	if br.wv == 0 {
+		return false
+	}
+	h := newHandler(func(this, hr, res uintptr) uintptr {
+		out := ""
+		if hr == 0 && res != 0 {
+			var s string
+			if json.Unmarshal([]byte(utf16At(res)), &s) == nil {
+				out = s
+			}
+		}
+		select {
+		case brTextCh <- out:
+		default:
+		}
+		return 0
+	})
+	br.keep = append(br.keep, h)
+	if len(br.keep) > 200 {
+		br.keep = br.keep[len(br.keep)-100:]
+	}
+	js, _ := syscall.UTF16PtrFromString(`(function(){try{return (document.body?document.body.innerText:'').slice(0,300000)}catch(e){return ''}})()`)
+	comCall(br.wv, 29, uintptr(unsafe.Pointer(js)), uintptr(unsafe.Pointer(h)))
+	return true
+}
+
+func browserText() string {
+	select { // svuota un risultato vecchio
+	case <-brTextCh:
+	default:
+	}
+	wvMu.Lock()
+	h := wvHwnd
+	wvMu.Unlock()
+	if h == 0 {
+		return ""
+	}
+	req := &brReq{}
+	pSendMessage.Call(h, wmApp+2, brText, uintptr(unsafe.Pointer(req)))
+	if !req.Done {
+		return ""
+	}
+	select {
+	case t := <-brTextCh:
+		return t
+	case <-time.After(4 * time.Second):
+		return ""
+	}
 }
