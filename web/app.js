@@ -1041,7 +1041,7 @@ const siteOf = u => /maxroll\.gg/.test(u) ? 'maxroll' : /d4builds\.gg/.test(u) ?
 var BR = { url: '', timer: 0, ro: null, sideFor: '', openUrl: '' };
 function browserHide() { clearInterval(BR.timer); BR.ro?.disconnect(); BR.ro = null; fetch('/api/browser?op=hide').catch(() => { }); }
 async function browserCall(op, extra = '') { const r = await fetch('/api/browser?op=' + op + extra); if (!r.ok) throw new Error('browser non disponibile'); return r.json(); }
-const TIERSITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/tierlists/endgame-tier-list'], ['d4builds', 'D4Builds', 'https://d4builds.gg/tierlist/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/tier-list'], ['infinity', 'InfinityBuilds', 'https://infinitybuilds.gg/']];
+const TIERSITES = [['maxroll', 'Maxroll', 'https://maxroll.gg/d4/tierlists/endgame-tier-list'], ['d4builds', 'D4Builds', 'https://d4builds.gg/tierlist/'], ['mobalytics', 'Mobalytics', 'https://mobalytics.gg/diablo-4/tier-list'], ['infinity', 'InfinityBuilds', 'https://infinitybuilds.gg/en/tier-list/endgame']];
 PAGES.build = main => browserPage(main, SITES, 'browserHome');
 PAGES.tier = main => browserPage(main, TIERSITES, 'tierHome');
 async function browserPage(main, SITES, homeKey) {
