@@ -83,7 +83,7 @@ async function boot() {
 }
 async function poll() {
   try {
-    const st = await api('/api/state?s=' + S.season);
+    const st = await api('/api/state?s=' + dataSeason(S.season));
     const seasonsChanged = JSON.stringify(st.seasons) !== JSON.stringify(S.st.seasons);
     const namesArrived = !S.st.classesIt && st.classesIt;
     const dataArrived = (S.st.remote?.at || 0) !== (st.remote?.at || 0);
@@ -118,12 +118,21 @@ function embers() {
     box.appendChild(b);
   }
 }
+// stagioni mostrate: quella attuale e la prossima (anche se non ha ancora dati: si usano quelli attuali)
+function liveSeasonN() { const l = S.st.seasons || []; return (l.find(x => x.live) || l.slice().sort((a, b) => b.n - a.n).find(x => !x.ptr) || l[0] || {}).n || 0; }
+function dataSeason(n) { const l = S.st.seasons || []; if (l.some(x => x.n === n)) return n; const live = liveSeasonN(); return l.some(x => x.n === live) ? live : (l[0]?.n || n); }
+function shownSeasons() {
+  const live = liveSeasonN();
+  if (!live) return [];
+  const next = (S.st.seasons || []).find(x => x.n === live + 1);
+  return [{ n: live, live: true }, next ? { ...next, ptr: true } : { n: live + 1, next: true }];
+}
 function renderSeasonPick() {
   const el = $('#seasonpick');
-  const list = S.st.seasons || [];
+  const list = shownSeasons();
   if (!list.length) { el.innerHTML = `<button class="on">Nessuna stagione</button>`; return; }
   if (!list.find(x => x.n === S.season)) S.season = list[0].n;
-  el.innerHTML = list.map(s => `<button data-s="${s.n}" class="${s.n === S.season ? 'on' : ''}">Stagione ${s.n}${s.ptr ? '<span class="tag ptr">PTR</span>' : (s.live ? '<span class="tag">LIVE</span>' : '')}</button>`).join('');
+  el.innerHTML = list.map(s => `<button data-s="${s.n}" class="${s.n === S.season ? 'on' : ''}" title="${s.next ? 'Stagione in arrivo: finché non escono le sue build e le sue tabelle, Hellrise mostra quelle della stagione attuale' : ''}">Stagione ${s.n}${s.ptr ? '<span class="tag ptr">PTR</span>' : s.next ? '<span class="tag ptr">PROSSIMA</span>' : '<span class="tag">LIVE</span>'}</button>`).join('');
   $$('button[data-s]', el).forEach(b => b.onclick = () => { S.season = +b.dataset.s; renderSeasonPick(); route(); });
 }
 function route() {
@@ -160,7 +169,7 @@ function tick() {
 // ---------- dati ----------
 async function getBuilds(season) {
   if (!S.builds[season]) S.builds[season] = (async () => {
-    const d = await api('/api/builds?s=' + season);
+    const d = await api('/api/builds?s=' + dataSeason(season));
     // stagione nuova (PTR): le fonti che non hanno ancora build mostrano quelle della stagione precedente
     const prev = (S.st.seasons || []).map(x => x.n).filter(n => n < season).sort((a, b) => b - a)[0];
     const meta = (S.st.seasons || []).find(x => x.n === season);
@@ -177,7 +186,7 @@ async function getBuilds(season) {
   return S.builds[season];
 }
 async function getLoot(season) {
-  if (!S.loot[season]) S.loot[season] = api('/api/loot?s=' + season).catch(e => { delete S.loot[season]; throw e; });
+  if (!S.loot[season]) S.loot[season] = api('/api/loot?s=' + dataSeason(season)).catch(e => { delete S.loot[season]; throw e; });
   return S.loot[season];
 }
 const plannerCache = {};

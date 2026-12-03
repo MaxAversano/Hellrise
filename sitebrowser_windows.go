@@ -40,6 +40,7 @@ var br struct {
 	bounds   rect
 	pending  string
 	keep     []any
+	textKeep []any
 	before   map[uintptr]bool // finestre figlie prima di creare il browser
 	child    uintptr          // la finestra del browser (va tenuta sopra la pagina dell'app)
 }
@@ -210,6 +211,7 @@ func brCreate() {
 		br.keep = append(br.keep, nw)
 		var tok int64
 		comCall(wv, 44, uintptr(unsafe.Pointer(nw)), uintptr(unsafe.Pointer(&tok))) // add_NewWindowRequested
+		brAdblock(wv)
 		comCall(ctrl, 6, uintptr(unsafe.Pointer(&br.bounds)))
 		if br.visible {
 			comCall(ctrl, 4, 1)
@@ -250,9 +252,9 @@ func brStartText() bool {
 		}
 		return 0
 	})
-	br.keep = append(br.keep, h)
-	if len(br.keep) > 200 {
-		br.keep = br.keep[len(br.keep)-100:]
+	br.textKeep = append(br.textKeep, h) // solo questi si possono buttare: gli altri restano registrati
+	if len(br.textKeep) > 50 {
+		br.textKeep = br.textKeep[len(br.textKeep)-20:]
 	}
 	js, _ := syscall.UTF16PtrFromString(`(function(){try{return (document.body?document.body.innerText:'').slice(0,300000)}catch(e){return ''}})()`)
 	comCall(br.wv, 29, uintptr(unsafe.Pointer(js)), uintptr(unsafe.Pointer(h)))
@@ -281,4 +283,100 @@ func browserText() string {
 	case <-time.After(4 * time.Second):
 		return ""
 	}
+}
+
+// ---------- niente pubblicità nei siti aperti dentro Hellrise ----------
+
+// domini che servono pubblicità e tracciamento pubblicitario
+var adHosts = []string{
+	"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.", "googletagservices.com",
+	"amazon-adsystem.com", "adnxs.com", "rubiconproject.com", "pubmatic.com", "openx.net", "casalemedia.com", "indexww.com",
+	"criteo.com", "criteo.net", "taboola.com", "outbrain.com", "nitropay.com", "nitroflare", "playwire.com", "intergient.com",
+	"fuseplatform.net", "adsafeprotected.com", "moatads.com", "advertising.com", "yieldmo.com", "sharethrough.com",
+	"33across.com", "teads.tv", "smartadserver.com", "media.net", "lijit.com", "sovrn.com", "3lift.com", "triplelift.com",
+	"gumgum.com", "kargo.com", "connatix.com", "primis.tech", "vidazoo.com", "aniview.com", "adform.net", "id5-sync.com",
+	"ezoic.net", "ezojs.com", "venatus.com", "venatusmedia.com", "snigel.com", "snigelweb.com", "freestar.com", "freestar.io",
+	"pbstck.com", "carbonads.com", "buysellads.com", "doubleverify.com", "adlightning.com", "confiant-integrations.net",
+	"insticator.com", "minutemedia-prebid.com", "adthrive.com", "raptive.com", "cafemedia.com", "mediavine.com",
+	"adsrvr.org", "bidswitch.net", "contextweb.com", "districtm.io", "emxdgt.com", "e-planning.net", "richaudience.com",
+	"seedtag.com", "smaato.net", "spotxchange.com", "springserve.com", "stickyadstv.com", "teads.com", "trustx.org",
+	"unrulymedia.com", "yieldlab.net", "zemanta.com", "admanmedia.com", "adpushup.com", "pubmine.com", "ad-delivery.net",
+	"adsco.re", "adkernel.com", "betweendigital.com", "onetag-sys.com", "sonobi.com", "synacor.com", "undertone.com",
+	"videoplaza.tv", "imasdk.googleapis.com", "fundingchoicesmessages.google.com", "quantserve.com", "scorecardresearch.com",
+	"amplify.outbrain.com", "cdn.adligature.com", "loader-cdn.azureedge.net", "hb.vntsm.com", "vntsm.com", "galaxy.vntsm",
+}
+
+func isAdURL(u string) bool {
+	h := u
+	if i := strings.Index(h, "://"); i >= 0 {
+		h = h[i+3:]
+	}
+	if i := strings.IndexAny(h, "/?#"); i >= 0 {
+		h = h[:i]
+	}
+	h = strings.ToLower(h)
+	for _, a := range adHosts {
+		if strings.HasSuffix(a, ".") {
+			if strings.Contains(h, a) {
+				return true
+			}
+			continue
+		}
+		if h == a || strings.HasSuffix(h, "."+a) {
+			return true
+		}
+	}
+	return false
+}
+
+// regole grafiche: nascondono gli spazi pubblicitari che restano vuoti
+const adCSS = `ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[class*="adsbygoogle"],[id*="nitropay"],[class*="nitropay"],
+[class*="vm-placement"],[id*="vm-placement"],[class*="venatus"],[id*="venatus"],[data-ad-slot],[data-adunit],[data-google-query-id],
+[class~="ad"],[class~="ads"],[class~="ad-container"],[class~="ad-slot"],[class~="ad-wrapper"],[class~="ad-banner"],[class~="adsbox"],
+[class~="advertisement"],[class~="sticky-ad"],[class~="video-ad"],[id~="advertisement"],[aria-label="Advertisement"],[aria-label="advertisement"],
+iframe[src*="doubleclick"],iframe[id^="google_ads"],iframe[src*="googlesyndication"]
+{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;max-height:0!important}`
+
+func brAdblock(wv uintptr) {
+	// 1) le richieste verso i server pubblicitari non partono
+	f, _ := syscall.UTF16PtrFromString("*")
+	comCall(wv, 57, uintptr(unsafe.Pointer(f)), 0) // AddWebResourceRequestedFilter("*", tutti i tipi)
+	reason, _ := syscall.UTF16PtrFromString("Blocked")
+	hdr, _ := syscall.UTF16PtrFromString("")
+	rh := newHandler(func(this, sender, args uintptr) uintptr {
+		if args == 0 {
+			return 0
+		}
+		var req uintptr
+		comCall(args, 3, uintptr(unsafe.Pointer(&req))) // get_Request
+		if req == 0 {
+			return 0
+		}
+		var p uintptr
+		comCall(req, 3, uintptr(unsafe.Pointer(&p))) // get_Uri
+		comCall(req, 2)                              // Release
+		if u := coStr(p); isAdURL(u) {
+			var resp uintptr
+			comCall(wvEnv, 4, 0, 403, uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(hdr)), uintptr(unsafe.Pointer(&resp))) // CreateWebResourceResponse
+			if resp != 0 {
+				comCall(args, 5, resp) // put_Response
+				comCall(resp, 2)
+			}
+		}
+		return 0
+	})
+	br.keep = append(br.keep, rh)
+	var tok int64
+	comCall(wv, 55, uintptr(unsafe.Pointer(rh)), uintptr(unsafe.Pointer(&tok))) // add_WebResourceRequested
+	// 2) gli spazi rimasti vuoti si nascondono
+	js := "(function(){var c=" + strconvQuote(adCSS) + ";function add(){if(document.getElementById('hr-noads'))return;var s=document.createElement('style');s.id='hr-noads';s.textContent=c;(document.head||document.documentElement).appendChild(s);}add();document.addEventListener('DOMContentLoaded',add);new MutationObserver(add).observe(document.documentElement,{childList:true});})();"
+	p, _ := syscall.UTF16PtrFromString(js)
+	done := newHandler(func(this, hr, id uintptr) uintptr { return 0 })
+	br.keep = append(br.keep, done)
+	comCall(wv, 27, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(done))) // AddScriptToExecuteOnDocumentCreated
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
