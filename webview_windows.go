@@ -36,6 +36,7 @@ var (
 	wvHwnd       uintptr
 	wvController uintptr
 	wvEnv        uintptr
+	wvCreateFn   uintptr
 	wvURL        string
 	wvFailed     atomic.Bool
 	wvMaxed      bool
@@ -63,6 +64,57 @@ func newHandler(invoke func(this, hr, obj uintptr) uintptr) *comHandler {
 	h := &comHandler{vtbl: v}
 	wvKeep = append(wvKeep, h, v)
 	return h
+}
+
+// opzioni dell'ambiente WebView2 (qui servono solo gli argomenti aggiuntivi del browser)
+type envOptions struct {
+	vtbl *[13]uintptr
+}
+
+var pCoTaskMemAllocW = syscall.NewLazyDLL("ole32.dll").NewProc("CoTaskMemAlloc")
+
+func coTaskStr(s string) uintptr {
+	u, _ := syscall.UTF16FromString(s)
+	p, _, _ := pCoTaskMemAllocW.Call(uintptr(len(u) * 2))
+	if p == 0 {
+		return 0
+	}
+	for i, c := range u {
+		*(*uint16)(unsafe.Pointer(p + uintptr(i*2))) = c
+	}
+	return p
+}
+
+func newEnvOptions(args string) uintptr {
+	iid := [16]byte{0xA8, 0x08, 0xDE, 0x2F, 0x9A, 0x1E, 0x66, 0x47, 0x8C, 0x05, 0x95, 0xA9, 0xCE, 0xB9, 0xD1, 0xC5} // ICoreWebView2EnvironmentOptions
+	unk := [16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46}                                           // IUnknown
+	o := &envOptions{}
+	ok := func(this, a uintptr) uintptr { return 0 }
+	strOut := func(v string) uintptr {
+		return syscall.NewCallback(func(this, out uintptr) uintptr {
+			*(*uintptr)(unsafe.Pointer(out)) = coTaskStr(v)
+			return 0
+		})
+	}
+	o.vtbl = &[13]uintptr{
+		syscall.NewCallback(func(this, riid, ppv uintptr) uintptr {
+			g := *(*[16]byte)(unsafe.Pointer(riid))
+			if g == iid || g == unk {
+				*(*uintptr)(unsafe.Pointer(ppv)) = this
+				return 0
+			}
+			*(*uintptr)(unsafe.Pointer(ppv)) = 0
+			return 0x80004002 // E_NOINTERFACE
+		}),
+		cbAddRef, cbRelease,
+		strOut(args), syscall.NewCallback(ok), // AdditionalBrowserArguments
+		strOut(""), syscall.NewCallback(ok), // Language
+		strOut("86.0.616.0"), syscall.NewCallback(ok), // TargetCompatibleBrowserVersion
+		syscall.NewCallback(func(this, out uintptr) uintptr { *(*int32)(unsafe.Pointer(out)) = 0; return 0 }), syscall.NewCallback(ok), // AllowSingleSignOnUsingOSPrimaryAccount
+		0, 0,
+	}
+	wvKeep = append(wvKeep, o)
+	return uintptr(unsafe.Pointer(o))
 }
 
 func comCall(obj uintptr, idx int, args ...uintptr) uintptr {
@@ -335,8 +387,17 @@ func wvThread(dll, url string, res chan bool) {
 		ok <- true
 		return 0
 	})
-	envHandler := newHandler(func(this, hr, env uintptr) uintptr {
+	var envHandler *comHandler
+	var envUD *uint16
+	retried := false
+	envHandler = newHandler(func(this, hr, env uintptr) uintptr {
 		log.Printf("WebView2: ambiente 0x%08x", uint32(hr))
+		if (hr != 0 || env == 0) && !retried && envUD != nil {
+			retried = true // con le opzioni non è partito: si riprova senza
+			if r, _, _ := syscall.SyscallN(wvCreateFn, 1, 0, uintptr(unsafe.Pointer(envUD)), 0, uintptr(unsafe.Pointer(envHandler))); int32(r) >= 0 {
+				return 0
+			}
+		}
 		if hr != 0 || env == 0 {
 			ok <- false
 			return 0
@@ -346,13 +407,24 @@ func wvThread(dll, url string, res chan bool) {
 		comCall(env, 3, hwnd, uintptr(unsafe.Pointer(ctrlHandler))) // CreateCoreWebView2Controller
 		return 0
 	})
-	ud, _ := syscall.UTF16PtrFromString(filepath.Join(dataDir, "webview"))
+	ud, _ := syscall.UTF16PtrFromString(filepath.Join(dataDir, "webview2")) // cartella nuova: il browser parte con il blocco pubblicità
+	envUD, wvCreateFn = ud, create
+	// niente pubblicità nei siti aperti dentro l'app: i server pubblicitari "non esistono" (vale anche
+	// per i riquadri interni delle pagine, che il filtro delle richieste non vede)
+	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", `--host-resolver-rules="`+adHostRules()+`"`)
+	log.Printf("WebView2: blocco pubblicità con %d domini", len(adHosts))
+	envOpts := newEnvOptions(`--host-resolver-rules="` + adHostRules() + `"`)
 	started := false
-	for _, rt := range []uintptr{0, 1} {
-		r, _, _ := syscall.SyscallN(create, 1, rt, uintptr(unsafe.Pointer(ud)), 0, uintptr(unsafe.Pointer(envHandler)))
-		log.Printf("WebView2: avvio runtime tipo %d → 0x%08x (%s)", rt, uint32(r), dll)
-		if int32(r) >= 0 {
-			started = true
+	for _, opts := range []uintptr{envOpts, 0} { // se le opzioni non piacciono al runtime, si parte senza
+		for _, rt := range []uintptr{0, 1} {
+			r, _, _ := syscall.SyscallN(create, 1, rt, uintptr(unsafe.Pointer(ud)), opts, uintptr(unsafe.Pointer(envHandler)))
+			log.Printf("WebView2: avvio runtime tipo %d (opzioni %v) → 0x%08x (%s)", rt, opts != 0, uint32(r), dll)
+			if int32(r) >= 0 {
+				started = true
+				break
+			}
+		}
+		if started {
 			break
 		}
 	}

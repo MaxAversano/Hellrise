@@ -49,3 +49,5 @@ func browserOp(op int, u string, r rect) (BrowserState, bool) { return BrowserSt
 type rect struct{ l, t, r, b int32 }
 
 func browserText() string { return "" }
+
+func browserHosts() string { return "" }

@@ -8,9 +8,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -234,6 +236,10 @@ func brCreate() {
 // testo della pagina aperta (per capire quali oggetti usa una build su qualsiasi sito)
 var brTextCh = make(chan string, 1)
 
+var brScript = `(function(){try{return (document.body?document.body.innerText:'').slice(0,300000)}catch(e){return ''}})()`
+
+const brHostsJS = `(function(){try{if(!window.__hrAdTest){window.__hrAdTest='attesa';var sc=document.createElement('script');sc.onload=function(){window.__hrAdTest='caricato'};sc.onerror=function(){window.__hrAdTest='bloccato'};sc.src='https://securepubads.g.doubleclick.net/tag/js/gpt.js?hr='+Date.now();document.head.appendChild(sc)}var h={};performance.getEntriesByType('resource').forEach(function(e){try{var u=new URL(e.name);h[u.hostname]=(h[u.hostname]||0)+1}catch(x){}});document.querySelectorAll('iframe').forEach(function(f){try{var u=new URL(f.src);h['iframe:'+u.hostname]=1}catch(x){}});return JSON.stringify({test:window.__hrAdTest,hosts:h})}catch(e){return ''}})()`
+
 func brStartText() bool {
 	if br.wv == 0 {
 		return false
@@ -256,9 +262,17 @@ func brStartText() bool {
 	if len(br.textKeep) > 50 {
 		br.textKeep = br.textKeep[len(br.textKeep)-20:]
 	}
-	js, _ := syscall.UTF16PtrFromString(`(function(){try{return (document.body?document.body.innerText:'').slice(0,300000)}catch(e){return ''}})()`)
+	js, _ := syscall.UTF16PtrFromString(brScript)
 	comCall(br.wv, 29, uintptr(unsafe.Pointer(js)), uintptr(unsafe.Pointer(h)))
 	return true
+}
+
+func browserHosts() string {
+	brScript = brHostsJS
+	defer func() {
+		brScript = `(function(){try{return (document.body?document.body.innerText:'').slice(0,300000)}catch(e){return ''}})()`
+	}()
+	return browserText() + fmt.Sprintf(" bloccate=%d senza-risposta=%d", atomic.LoadInt64(&adBlocked), atomic.LoadInt64(&adNoResp))
 }
 
 func browserText() string {
@@ -303,8 +317,45 @@ var adHosts = []string{
 	"unrulymedia.com", "yieldlab.net", "zemanta.com", "admanmedia.com", "adpushup.com", "pubmine.com", "ad-delivery.net",
 	"adsco.re", "adkernel.com", "betweendigital.com", "onetag-sys.com", "sonobi.com", "synacor.com", "undertone.com",
 	"videoplaza.tv", "imasdk.googleapis.com", "fundingchoicesmessages.google.com", "quantserve.com", "scorecardresearch.com",
-	"amplify.outbrain.com", "cdn.adligature.com", "loader-cdn.azureedge.net", "hb.vntsm.com", "vntsm.com", "galaxy.vntsm",
+	"amplify.outbrain.com", "cdn.adligature.com", "hb.vntsm.com", "vntsm.com",
+	"clean.gg", "hyth.io", "pxtrkapp.com", "script.ac", "dnacdn.net", "amx1.net", "semasio.net", "360yield.com", "inmobi.com",
+	"the-ozone-project.com", "liadm.com", "adsystem.com", "adtrafficquality.google", "pagead2.googlesyndication.com",
+	"tpc.googlesyndication.com", "ad.doubleclick.net", "securepubads.g.doubleclick.net", "rlcdn.com", "bidr.io", "3lift.com",
+	"lkqd.net", "adition.com", "improvedigital.com", "yieldlove.com", "yieldlove-ad-serving.net", "prebid.org",
+	"admixer.net", "ads.yahoo.com", "advertising.yahoo.com", "adkernel.com", "rtbhouse.com", "creativecdn.com", "exelator.com",
+	"mathtag.com", "agkn.com", "tapad.com", "eyeota.net", "bluekai.com", "demdex.net", "krxd.net", "crwdcntrl.net",
+	"turn.com", "mookie1.com", "everesttech.net", "w55c.net", "adhigh.net", "sharethrough.com", "flashtalking.com",
+	"innovid.com", "serving-sys.com", "sizmek.com", "jivox.com", "celtra.com", "adroll.com", "nexac.com", "playwire.net",
+	"aditude.io", "aditude.cloud", "htlbid.com", "publift.com", "fuse-cloud.com", "pubgalaxy.com", "galaxy-ads.com",
+	"admiral.com", "getadmiral.com", "admiralcdn.com", "blockadblock.com", "detectadblock.com", "pv-track.com",
+	"ziffstatic.com", "zdbb.net", "yellowblue.io", "nexx360.io", "cpmstar.com", "ttdcdn.org", "streamrail.com", "id5-tech.io",
+	"mivarquen.xyz", "merequartz.com", "bidpapers.com", "btloader.com", "dns-finder.com", "atmtd.com", "loopme.me",
+	"adx.opera.com", "a-mo.net", "seedtag.com", "adsrvr.org", "openwebmp.com", "openx.com", "sync.inmobi.com",
 }
+
+// regole per il browser: ogni dominio pubblicitario (e i suoi sottodomini) non si risolve
+func adHostRules() string {
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, h := range adHosts {
+		if strings.HasSuffix(h, ".") {
+			h += "com"
+		}
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString("MAP " + h + " ~NOTFOUND,MAP *." + h + " ~NOTFOUND")
+	}
+	return b.String()
+}
+
+var adBlocked, adNoResp int64
+
+var deadURL, _ = syscall.UTF16PtrFromString("https://0.0.0.0/")
 
 func isAdURL(u string) bool {
 	h := u
@@ -354,22 +405,45 @@ func brAdblock(wv uintptr) {
 		}
 		var p uintptr
 		comCall(req, 3, uintptr(unsafe.Pointer(&p))) // get_Uri
-		comCall(req, 2)                              // Release
 		if u := coStr(p); isAdURL(u) {
+			atomic.AddInt64(&adBlocked, 1)
+			comCall(req, 4, uintptr(unsafe.Pointer(deadURL))) // put_Uri: la richiesta va a vuoto
 			var resp uintptr
 			comCall(wvEnv, 4, 0, 403, uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(hdr)), uintptr(unsafe.Pointer(&resp))) // CreateWebResourceResponse
 			if resp != 0 {
 				comCall(args, 5, resp) // put_Response
 				comCall(resp, 2)
+			} else {
+				atomic.AddInt64(&adNoResp, 1)
 			}
 		}
+		comCall(req, 2) // Release
 		return 0
 	})
 	br.keep = append(br.keep, rh)
 	var tok int64
 	comCall(wv, 55, uintptr(unsafe.Pointer(rh)), uintptr(unsafe.Pointer(&tok))) // add_WebResourceRequested
-	// 2) gli spazi rimasti vuoti si nascondono
-	js := "(function(){var c=" + strconvQuote(adCSS) + ";function add(){if(document.getElementById('hr-noads'))return;var s=document.createElement('style');s.id='hr-noads';s.textContent=c;(document.head||document.documentElement).appendChild(s);}add();document.addEventListener('DOMContentLoaded',add);new MutationObserver(add).observe(document.documentElement,{childList:true});})();"
+	// 2) dentro la pagina: gli script e i riquadri pubblicitari non vengono aggiunti, le loro richieste
+	// falliscono, e gli spazi rimasti vuoti si nascondono
+	hosts, _ := json.Marshal(adHosts)
+	js := `(function(){if(window.__hrNoAds)return;window.__hrNoAds=1;var H=` + string(hosts) + `;
+function bad(u){try{if(!u)return false;var h=new URL(String(u),location.href).hostname.toLowerCase();for(var i=0;i<H.length;i++){var a=H[i];if(a.charAt(a.length-1)=='.'){if(h.indexOf(a)>=0)return true}else if(h==a||h.slice(-a.length-1)=='.'+a)return true}}catch(e){}return false}
+function badNode(n){try{var t=n&&n.tagName;if(t=='SCRIPT'||t=='IFRAME'||t=='IMG'||t=='LINK')return bad(n.src||n.href||n.getAttribute&&n.getAttribute('src'))}catch(e){}return false}
+var ap=Node.prototype.appendChild,ib=Node.prototype.insertBefore,rc=Node.prototype.replaceChild;
+Node.prototype.appendChild=function(n){if(badNode(n))return n;return ap.apply(this,arguments)};
+Node.prototype.insertBefore=function(n){if(badNode(n))return n;return ib.apply(this,arguments)};
+Node.prototype.replaceChild=function(n){if(badNode(n))return n;return rc.apply(this,arguments)};
+['HTMLScriptElement','HTMLIFrameElement','HTMLImageElement'].forEach(function(k){var P=window[k]&&window[k].prototype;if(!P)return;var d=Object.getOwnPropertyDescriptor(P,'src');if(!d||!d.set)return;Object.defineProperty(P,'src',{get:d.get,set:function(v){if(bad(v)){d.set.call(this,'about:blank');return}d.set.call(this,v)},configurable:true})});
+var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if((k=='src'||k=='href')&&bad(v)&&/^(SCRIPT|IFRAME|IMG|LINK)$/.test(this.tagName))return;return sa.apply(this,arguments)};
+var of=window.fetch;if(of)window.fetch=function(u){var x=u&&u.url||u;if(bad(x))return Promise.reject(new TypeError('blocked'));return of.apply(this,arguments)};
+var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){if(bad(u)){this.__hrBad=1}return xo.apply(this,arguments)};
+var xs=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.send=function(){if(this.__hrBad){try{this.abort()}catch(e){}return}return xs.apply(this,arguments)};
+var sb=navigator.sendBeacon&&navigator.sendBeacon.bind(navigator);if(sb)navigator.sendBeacon=function(u){if(bad(u))return true;return sb.apply(null,arguments)};
+var c=` + strconvQuote(adCSS) + `;function add(){if(document.getElementById('hr-noads'))return;var s=document.createElement('style');s.id='hr-noads';s.textContent=c;ap.call(document.head||document.documentElement,s)}add();document.addEventListener('DOMContentLoaded',add);
+function kill(n){try{if(n.tagName=='SCRIPT'&&bad(n.src)){n.type='javascript/blocked';n.remove()}else if((n.tagName=='IFRAME'||n.tagName=='IMG')&&bad(n.src)){n.remove()}}catch(e){}}
+new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeType==1){kill(n);if(n.querySelectorAll)n.querySelectorAll('script[src],iframe[src]').forEach(kill)}})})}).observe(document.documentElement,{childList:true,subtree:true});
+function sweep(){try{document.querySelectorAll('iframe,script[src]').forEach(function(n){if(bad(n.src))n.remove()})}catch(e){}}document.addEventListener('DOMContentLoaded',sweep);setInterval(sweep,2000);
+})();`
 	p, _ := syscall.UTF16PtrFromString(js)
 	done := newHandler(func(this, hr, id uintptr) uintptr { return 0 })
 	br.keep = append(br.keep, done)
