@@ -1,7 +1,9 @@
 package main
 
-// Profili macro suggeriti per D4Pressure: per ogni build propone tasto, modalità e ritardo di ogni
-// abilità da impostare a mano in D4Pressure. Hellrise non crea file per D4Pressure e non invia mai tasti al gioco.
+// Profili macro: per ogni classe/build un elenco di "attivatori" (es. F2) che, mentre Diablo IV è in primo piano,
+// premono da soli più tasti (clic ripetuto o tenuto premuto, con i millisecondi scelti). Il motore è in
+// macro_engine_windows.go. Uso a rischio dell'utente (scelta sua, come con D4Pressure).
+// I vecchi profili "suggeriti per D4Pressure" (Rows) restano leggibili e si convertono in attivatori.
 
 import (
 	"fmt"
@@ -21,15 +23,44 @@ type MacroRow struct {
 	On      bool   `json:"on"`      // attiva nel profilo D4Pressure
 }
 
+// un tasto premuto dall'attivatore: "Q", "RMB", "Shift+RMB", "Ctrl+1"…
+type MacroAction struct {
+	Key      string `json:"key"`
+	Mode     string `json:"mode"`     // click | hold
+	HoldMs   int    `json:"holdMs"`   // per quanto resta giù ogni pressione (click)
+	RepeatMs int    `json:"repeatMs"` // ogni quanto ripete la pressione (0 = una volta sola)
+	Label    string `json:"label,omitempty"`
+	On       bool   `json:"on"`
+}
+
+// attivatore: un tasto (tastiera o mouse) che avvia o ferma un gruppo di azioni
+type MacroBind struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Trigger string        `json:"trigger"` // "F2", "MB4"…
+	TMode   string        `json:"tmode"`   // toggle (premi per accendere/spegnere) | hold (solo finché tieni premuto)
+	Actions []MacroAction `json:"actions"`
+	On      bool          `json:"on"`
+}
+
+// impostazioni generali delle macro
+type MacroSet struct {
+	On       bool   `json:"on"`       // motore acceso
+	Active   string `json:"active"`   // id del profilo in uso
+	Panic    string `json:"panic"`    // tasto che ferma subito tutto (F12)
+	Anywhere bool   `json:"anywhere"` // anche fuori da Diablo IV (per provarle nel Blocco note)
+}
+
 type MacroProfile struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`  // nome del personaggio/profilo
-	Class   string     `json:"class"` // Barbarian, Necromancer…
-	Build   string     `json:"build"` // titolo della build
-	Planner string     `json:"planner,omitempty"`
-	Notes   string     `json:"notes"`
-	Rows    []MacroRow `json:"rows"`
-	Updated int64      `json:"updated"`
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`  // nome del personaggio/profilo
+	Class   string      `json:"class"` // Barbarian, Necromancer…
+	Build   string      `json:"build"` // titolo della build
+	Planner string      `json:"planner,omitempty"`
+	Notes   string      `json:"notes"`
+	Rows    []MacroRow  `json:"rows,omitempty"`
+	Binds   []MacroBind `json:"binds"`
+	Updated int64       `json:"updated"`
 }
 
 var macroMu sync.Mutex

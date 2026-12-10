@@ -32,6 +32,7 @@ type Settings struct {
 	Accent         string       `json:"accent"`      // colore principale
 	Lang           string       `json:"lang"`        // nomi di gioco: "it" tradotti, "en" originali
 	Overlay        OverlaySet   `json:"overlay"`
+	Macro          MacroSet     `json:"macro"`
 }
 
 type OWidget struct {
@@ -94,7 +95,8 @@ type OverlaySet struct {
 	RotTitle  string         `json:"rotTitle"`
 	RotLines  []string       `json:"rotLines"`
 	ParMin    bool           `json:"parMin"`
-	LootBox   OWidget        `json:"lootBox"` // riquadro "da farmare"
+	MacroBox  OWidget        `json:"macroBox"` // spia delle macro attive
+	LootBox   OWidget        `json:"lootBox"`  // riquadro "da farmare"
 	Loot      []LootEntry    `json:"loot"`
 	HideCap   bool           `json:"hideCapture"` // nasconde l'overlay a OBS e alle registrazioni // paragon chiuso a occhietto (Alt+Shift+P o clic sull'occhio)
 }
@@ -133,6 +135,12 @@ func loadSettings() {
 	}
 	if s.NotifyBefore <= 0 {
 		s.NotifyBefore = 5
+	}
+	if s.Macro.Panic == "" {
+		s.Macro.Panic = "F12"
+	}
+	if s.Overlay.MacroBox.X == 0 && s.Overlay.MacroBox.Y == 0 {
+		s.Overlay.MacroBox = OWidget{On: true, X: 0.42, Y: 0.012}
 	}
 	setMu.Lock()
 	settings = s

@@ -317,6 +317,9 @@ func paintOverlay(hdc uintptr) {
 	if o.Rotation.On && len(o.RotLines) > 0 {
 		hits["rotation"] = drawRotation(mem, o, sc, k)
 	}
+	if o.MacroBox.On {
+		hits["macro"] = drawMacro(mem, o, sc, k)
+	}
 	ovLootX = ovLootX[:0]
 	if o.LootBox.On && len(o.Loot) > 0 {
 		hits["loot"] = drawLoot(mem, o, sc, k)
@@ -404,6 +407,8 @@ func widgetOf(o *OverlaySet, key string) *OWidget {
 		return &o.Rotation
 	case "loot":
 		return &o.LootBox
+	case "macro":
+		return &o.MacroBox
 	}
 	return &o.Paragon
 }
@@ -1375,7 +1380,7 @@ func overlayTick() {
 		}
 	}
 	ovTicks++
-	if show && (ovEdit || ovMove || ovTicks%10 == 0) { // una volta al secondo basta per i timer
+	if show && (ovEdit || ovMove || ovTicks%10 == 0 || macroDirty.Swap(false)) { // una volta al secondo basta per i timer
 		pInvalidateRect.Call(ovHwnd, 0, 0)
 	}
 }

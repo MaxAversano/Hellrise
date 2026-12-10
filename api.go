@@ -359,6 +359,7 @@ func setupAPI(mux *http.ServeMux) {
 				}
 			}
 			saveMacros(out)
+			go macroReload()
 			jsonOut(w, out)
 			return
 		}
@@ -376,7 +377,39 @@ func setupAPI(mux *http.ServeMux) {
 			list = append(list, p)
 		}
 		saveMacros(list)
+		go macroReload()
 		jsonOut(w, p)
+	})
+
+	// stato del motore delle macro; POST accende/spegne, sceglie il profilo, il tasto di emergenza
+	mux.HandleFunc("/api/macro/state", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			var in map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				jsonErr(w, 400, err.Error())
+				return
+			}
+			updateSettings(func(s *Settings) {
+				m := &s.Macro
+				for k, v := range in {
+					switch k {
+					case "on":
+						json.Unmarshal(v, &m.On)
+					case "active":
+						json.Unmarshal(v, &m.Active)
+					case "panic":
+						json.Unmarshal(v, &m.Panic)
+					case "anywhere":
+						json.Unmarshal(v, &m.Anywhere)
+					}
+				}
+				if m.Panic == "" {
+					m.Panic = "F12"
+				}
+			})
+			macroReload()
+		}
+		jsonOut(w, macroState())
 	})
 
 	mux.HandleFunc("/api/macro/launch", func(w http.ResponseWriter, r *http.Request) {

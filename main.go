@@ -102,6 +102,7 @@ func main() {
 	go cleanupOldExe()
 	go framelessLoop()
 	go startOverlay()
+	startMacroEngine()
 
 	start := time.Now()
 	hidden := false

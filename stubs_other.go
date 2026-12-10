@@ -25,6 +25,8 @@ func openFolder(p string)                       {}
 func hiddenCmd(n string, a ...string) *exec.Cmd { return exec.Command(n, a...) }
 
 func startOverlay()         {}
+func startMacroEngine()     { macroReload() }
+func macroChanged()         {}
 func reloadOverlayParagon() {}
 
 func openGuideWindow(u string) {}
