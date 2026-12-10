@@ -114,6 +114,10 @@ func downloadUpdate(v pubVersion) error {
 	if err := os.WriteFile(tmp, b, 0o755); err != nil {
 		return err
 	}
+	if err := validExe(tmp); err != nil {
+		os.Remove(tmp)
+		return err
+	}
 	return os.Rename(tmp, filepath.Join(dir, "Hellrise.update.exe"))
 }
 
@@ -130,7 +134,7 @@ func serverUpdateLoop() {
 				} else {
 					log.Printf("versione %s pubblicata sul server per gli amici", appVersion)
 				}
-			case v.Version > appVersion && !canPublish():
+			case v.Version > appVersion && !canPublish() && v.Version != skippedVersion():
 				exe, _ := os.Executable()
 				if !fileExists(filepath.Join(filepath.Dir(exe), "Hellrise.update.exe")) {
 					if err := downloadUpdate(v); err != nil {

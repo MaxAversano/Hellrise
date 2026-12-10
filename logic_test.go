@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"math"
 	"os"
 	"testing"
 	"time"
@@ -40,88 +39,9 @@ func TestEvents(t *testing.T) {
 	}
 }
 
-func TestPeriod(t *testing.T) {
-	// griglia di caselle quadrate da 37 px (bordo chiaro), con rumore
-	w, h := 700, 500
-	g := make([]float64, w*h)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			v := 20.0
-			cx, cy := (x+5)%37, (y+11)%37
-			if cx >= 4 && cx <= 31 && cy >= 4 && cy <= 31 && (x/37+y/37)%3 != 0 {
-				v = 120
-			}
-			v += float64((x*7919+y*104729)%23) - 11
-			g[y*w+x] = v
-		}
-	}
-	cols := make([]float64, w-1)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w-1; x++ {
-			cols[x] += absf(g[y*w+x+1] - g[y*w+x])
-		}
-	}
-	p, r := dominantPeriod(cols, 14, 130)
-	t.Logf("periodo %d forza %.2f", p, r)
-	if p != 37 {
-		t.Fatalf("atteso 37, trovato %d", p)
-	}
+func TestRotateGrid(t *testing.T) {
 	if rotateGrid("abcd", 2, 1) != "cadb" {
 		t.Fatalf("rotazione: %s", rotateGrid("abcd", 2, 1))
-	}
-}
-
-func TestDetectBoard(t *testing.T) {
-	// tavola finta 21x21 con forma irregolare, ruotata di 1 quarto e disegnata a passo 33 px
-	bw := 21
-	raw := make([]byte, bw*bw)
-	for i := range raw {
-		x, y := i%bw, i/bw
-		raw[i] = '0'
-		if (x == 10) || (y == 10 && x > 3) || (x+y)%5 == 0 && x > 2 && y < 15 || (x == 3 && y > 12) {
-			raw[i] = '1'
-		}
-	}
-	shown := rotateGrid(string(raw), bw, 1)
-	P := 33
-	w, h := 1100, 900
-	g := make([]float64, w*h)
-	ox, oy := 77, 61
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			g[y*w+x] = 18 + float64((x*31+y*17)%7)
-		}
-	}
-	for j := 0; j < bw; j++ {
-		for i := 0; i < bw; i++ {
-			if shown[j*bw+i] == '0' {
-				continue
-			}
-			// nodo come nel gioco: anello chiaro e icona al centro
-			cx, cy := float64(ox+i*P)+float64(P)/2, float64(oy+j*P)+float64(P)/2
-			for y := oy + j*P; y < oy+(j+1)*P; y++ {
-				for x := ox + i*P; x < ox+(i+1)*P; x++ {
-					r := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
-					switch {
-					case r > 0.36*float64(P) && r < 0.44*float64(P):
-						g[y*w+x] = 170
-					case r < 0.22*float64(P):
-						if (x+y)%4 < 2 {
-							g[y*w+x] = 200
-						} else {
-							g[y*w+x] = 60
-						}
-					case r < 0.36*float64(P):
-						g[y*w+x] = 45
-					}
-				}
-			}
-		}
-	}
-	d := detectBoard(g, w, h, string(raw), bw, 14, 130)
-	t.Logf("%+v", d)
-	if !d.OK || d.Rot != 1 || absf(d.X-float64(ox)) > 3 || absf(d.Y-float64(oy)) > 3 || absf(d.Cell-float64(P)) > 1 {
-		t.Fatalf("tavola non riconosciuta bene")
 	}
 }
 

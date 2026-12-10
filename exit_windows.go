@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func appExit() { trayQuit() }
+func appExit() { updateCleanExit(); trayQuit() }
 
 func relaunchLater(exe string) {
 	c := exec.Command("cmd.exe")

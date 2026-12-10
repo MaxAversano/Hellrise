@@ -76,6 +76,7 @@ func main() {
 		debug.SetCrashOutput(f, debug.CrashOptions{})
 	}
 	log.Printf("Hellrise %s su %s", appVersion, appURL)
+	checkUpdateHealth()
 	loadSettings()
 	setDPIAware()
 
@@ -100,6 +101,7 @@ func main() {
 	go serverUpdateLoop()
 	go serverSyncLoop()
 	go cleanupOldExe()
+	go healthLoop()
 	go framelessLoop()
 	go startOverlay()
 	startMacroEngine()
@@ -149,6 +151,11 @@ func selfUpdate() error {
 	if _, err := os.Stat(upd); err != nil {
 		return err
 	}
+	if err := validExe(upd); err != nil {
+		log.Printf("aggiornamento scartato: %v", err)
+		os.Remove(upd)
+		return err
+	}
 	old := exe + ".old"
 	os.Remove(old)
 	if err := os.Rename(exe, old); err != nil {
@@ -158,6 +165,7 @@ func selfUpdate() error {
 		os.Rename(old, exe)
 		return err
 	}
+	markUpdatePending()
 	return nil
 }
 
@@ -173,6 +181,9 @@ func cleanupOldExe() {
 		}
 		os.Remove(upd)
 	}
+	if updatePending() { // la versione nuova è in prova: la vecchia resta finché questa non funziona
+		return
+	}
 	for i := 0; i < 10; i++ {
 		if os.Remove(exe+".old") == nil || !fileExists(exe+".old") {
 			return
@@ -183,22 +194,46 @@ func cleanupOldExe() {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+// legge un file JSON; se è rotto o manca (es. crash a metà salvataggio) usa la copia di riserva .bak
 func readJSON(path string, v any) error {
 	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
+	if err == nil {
+		if err = json.Unmarshal(b, v); err == nil {
+			return nil
+		}
 	}
-	return json.Unmarshal(b, v)
+	if bb, berr := os.ReadFile(path + ".bak"); berr == nil && json.Unmarshal(bb, v) == nil {
+		log.Printf("%s non leggibile (%v): uso la copia di riserva", filepath.Base(path), err)
+		return nil
+	}
+	return err
 }
 
+// salvataggio sicuro: scrive un file temporaneo, lo forza su disco, tiene il file precedente come .bak
+// e solo alla fine mette al suo posto quello nuovo
 func writeJSON(path string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
 		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if st, e := os.Stat(path); e == nil && st.Size() > 0 && st.Size() < 4<<20 {
+		os.Rename(path, path+".bak")
 	}
 	return os.Rename(tmp, path)
 }

@@ -16,7 +16,7 @@ func windowAction(a string)                     {}
 func isFrameless() bool                         { return false }
 func setInner(h, dpr float64)                   {}
 func startTrayThread()                          {}
-func appExit()                                  { os.Exit(0) }
+func appExit()                                  { updateCleanExit(); os.Exit(0) }
 func relaunchLater(exe string)                  {}
 func notify(title, msg string)                  {}
 func setAutostart(on bool)                      {}
@@ -29,7 +29,6 @@ func startMacroEngine()      { macroReload() }
 func macroChanged()          {}
 func isAdmin() bool          { return false }
 func relaunchAsAdmin() error { return nil }
-func reloadOverlayParagon()  {}
 
 func openGuideWindow(u string) {}
 

@@ -90,11 +90,17 @@ func normName(s string) string {
 func cacheFile(name string) string { return filepath.Join(dataDir, "cache", name) }
 
 // scarica un file della CDN se manca o se è più vecchio di maxAge (usa If-Modified-Since)
+// netOffline: nei test non si scarica niente, si usano solo i file già presenti
+var netOffline bool
+
 func cdnFile(name string, maxAge time.Duration) (string, error) {
 	p := cacheFile(name)
 	st, err := os.Stat(p)
-	if err == nil && time.Since(st.ModTime()) < maxAge {
+	if err == nil && (time.Since(st.ModTime()) < maxAge || netOffline) {
 		return p, nil
+	}
+	if netOffline {
+		return "", fmt.Errorf("%s non è nella cache (test senza internet)", name)
 	}
 	req, _ := http.NewRequest("GET", mxCDN+name, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 Hellrise/"+appVersion)
@@ -370,7 +376,6 @@ func loadGameData() error {
 	gd.Unlock()
 	log.Printf("dati di gioco Maxroll %s: %d oggetti, %d aspetti, %d abilità", d.Version, len(d.Items), len(d.Aspects), len(d.Skills))
 	invalidateSeason(0)
-	go reloadOverlayParagon() // il paragon dell'overlay va riletto con i dati nuovi
 	return nil
 }
 

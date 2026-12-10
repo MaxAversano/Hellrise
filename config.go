@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 )
 
 type Settings struct {
+	Schema         int          `json:"schema"`      // versione del formato del file (vedi settingsMigrations)
 	RemoteURL      string       `json:"remoteUrl"`   // server dati (es. https://www.aversano.design/hr-data/)
 	RemoteToken    string       `json:"remoteToken"` // codice segreto del server (lo stesso di BetterStomp)
 	Season         int          `json:"season"`      // 0 = l'ultima disponibile
@@ -103,11 +105,13 @@ type OverlaySet struct {
 
 func defaultSettings() Settings {
 	return Settings{
+		Schema:        len(settingsMigrations),
+		Macro:         MacroSet{Panic: "F12"},
 		RemoteURL:     "https://www.aversano.design/hr-data/",
 		Notifications: true, NotifyBoss: true, NotifyHelltide: false, NotifyLegion: false, NotifyBefore: 5,
 		Blur: true, Motion: true, Accent: "ember", Lang: "it",
 		Overlay: OverlaySet{Enabled: true, Scale: 1, Timers: OWidget{On: true, X: 0.012, Y: 0.28}, TBoss: true, THelltide: true, TLegion: true,
-			Paragon: OWidget{On: true, X: 0.69, Y: 0.14}, Rotation: OWidget{On: false, X: 0.012, Y: 0.55}, Cell: 13, Mode: "auto", Opacity: 92, MoveKey: 0xA4, CellPx: 40, AlignX: 0.3, AlignY: 0.2},
+			Paragon: OWidget{On: true, X: 0.69, Y: 0.14}, Rotation: OWidget{On: false, X: 0.012, Y: 0.55}, MacroBox: OWidget{On: true, X: 0.42, Y: 0.012}, Cell: 13, Mode: "auto", Opacity: 92, MoveKey: 0xA4, CellPx: 40, AlignX: 0.3, AlignY: 0.2},
 	}
 }
 
@@ -118,29 +122,59 @@ var (
 
 func settingsPath() string { return filepath.Join(dataDir, "settings.json") }
 
+// Passaggi per portare un settings.json vecchio al formato attuale, in ordine: il passaggio i porta dal
+// formato i al formato i+1. Per una novità futura si aggiunge un passaggio in fondo, senza toccare i precedenti.
+var settingsMigrations = []func(s *Settings){
+	// 0 → 1: file nati prima dei controlli sui valori minimi
+	func(s *Settings) {
+		if s.Overlay.Opacity <= 0 {
+			s.Overlay.Opacity = 92
+		}
+		if s.Overlay.MoveKey == 0 {
+			s.Overlay.MoveKey = 0xA4
+		}
+		if s.Lang == "" {
+			s.Lang = "it"
+		}
+		if s.NotifyBefore <= 0 {
+			s.NotifyBefore = 5
+		}
+	},
+	// 1 → 2: arrivano le macro multitasto e la loro spia in gioco
+	func(s *Settings) {
+		if s.Macro.Panic == "" {
+			s.Macro.Panic = "F12"
+		}
+		if s.Overlay.MacroBox.X == 0 && s.Overlay.MacroBox.Y == 0 {
+			s.Overlay.MacroBox = OWidget{On: true, X: 0.42, Y: 0.012}
+		}
+	},
+}
+
+func migrateSettings(s *Settings) bool {
+	from := s.Schema
+	for s.Schema < len(settingsMigrations) {
+		settingsMigrations[s.Schema](s)
+		s.Schema++
+	}
+	if s.Schema != from {
+		log.Printf("impostazioni aggiornate dal formato %d al %d", from, s.Schema)
+	}
+	return s.Schema != from
+}
+
 func loadSettings() {
 	s := defaultSettings()
-	readJSON(settingsPath(), &s)
+	s.Schema = 0 // un file senza "schema" è del formato più vecchio
+	if readJSON(settingsPath(), &s) != nil {
+		s = defaultSettings() // primo avvio
+	}
 	if s.RemoteToken == "" {
 		s.RemoteToken = betterStompToken()
 	}
-	if s.Overlay.Opacity <= 0 {
-		s.Overlay.Opacity = 92
-	}
-	if s.Overlay.MoveKey == 0 {
-		s.Overlay.MoveKey = 0xA4
-	}
-	if s.Lang == "" {
-		s.Lang = "it"
-	}
-	if s.NotifyBefore <= 0 {
-		s.NotifyBefore = 5
-	}
-	if s.Macro.Panic == "" {
+	migrateSettings(&s)
+	if s.Macro.Panic == "" { // il tasto di emergenza non può restare vuoto
 		s.Macro.Panic = "F12"
-	}
-	if s.Overlay.MacroBox.X == 0 && s.Overlay.MacroBox.Y == 0 {
-		s.Overlay.MacroBox = OWidget{On: true, X: 0.42, Y: 0.012}
 	}
 	setMu.Lock()
 	settings = s

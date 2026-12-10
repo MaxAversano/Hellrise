@@ -194,23 +194,6 @@ func setupAPI(mux *http.ServeMux) {
 		jsonOut(w, paragonInfo())
 	})
 
-	// paragon usato dall'overlay (planner Maxroll o build D4Builds)
-	mux.HandleFunc("/api/ovparagon", func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("id")
-		var b *PBuild
-		var err error
-		if strings.HasPrefix(id, "d4b:") {
-			b, err = d4bParagonBuild(strings.TrimPrefix(id, "d4b:"))
-		} else {
-			b, err = plannerBuild(id)
-		}
-		if err != nil {
-			jsonErr(w, 502, err.Error())
-			return
-		}
-		jsonOut(w, b)
-	})
-
 	// filtro loot del gioco creato dalla build
 	mux.HandleFunc("/api/lootfilter", func(w http.ResponseWriter, r *http.Request) {
 		var q LFReq
@@ -322,9 +305,6 @@ func setupAPI(mux *http.ServeMux) {
 			b, _ = json.Marshal(cur)
 			json.Unmarshal(b, s)
 		})
-		if s.Overlay.Planner != old.Overlay.Planner {
-			reloadOverlayParagon()
-		}
 		if s.Autostart != old.Autostart {
 			go setAutostart(s.Autostart)
 		}
@@ -382,6 +362,14 @@ func setupAPI(mux *http.ServeMux) {
 	})
 
 	// stato del motore delle macro; POST accende/spegne, sceglie il profilo, il tasto di emergenza
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("check") == "1" {
+			jsonOut(w, healthCheck())
+			return
+		}
+		jsonOut(w, healthSnapshot())
+	})
+
 	mux.HandleFunc("/api/macro/admin", func(w http.ResponseWriter, r *http.Request) {
 		if err := relaunchAsAdmin(); err != nil {
 			jsonErr(w, 500, err.Error())

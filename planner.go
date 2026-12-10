@@ -64,8 +64,11 @@ var plannerID = regexp.MustCompile(`^[a-z0-9]{4,16}$`)
 
 func plannerRaw(id string) ([]byte, error) {
 	p := filepath.Join(dataDir, "planner", id+".json")
-	if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) < 6*time.Hour {
+	if st, err := os.Stat(p); err == nil && (time.Since(st.ModTime()) < 6*time.Hour || netOffline) {
 		return os.ReadFile(p)
+	}
+	if netOffline {
+		return nil, fmt.Errorf("planner %s non salvato (test senza internet)", id)
 	}
 	req, _ := http.NewRequest("GET", "https://planners.maxroll.gg/profiles/d4/"+id, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 Hellrise/"+appVersion)
