@@ -1526,6 +1526,7 @@ PAGES.macro = async main => {
       <span class="sp"></span>
       <div class="muted" style="font-size:12px;max-width:330px">Funzionano solo con Diablo IV in primo piano e si fermano da sole quando cambi finestra. Uso a tuo rischio.</div>
     </div>
+    <div id="madmin"></div>
     <div class="bsplit">
       <div class="glass" style="padding:12px;align-self:start">
         <div class="mcls"><button data-c="" class="${!ui.cls ? 'on' : ''}">Tutte <em>${list.length}</em></button>${CLASSES.map(([c]) => `<button data-c="${c}" class="${ui.cls === c ? 'on' : ''}" title="${esc(clsName(c))}">${clsIcon(c).replace('<svg', '<svg width="18" height="18"')}${clsCount(c) ? `<em>${clsCount(c)}</em>` : ''}</button>`).join('')}</div>
@@ -1541,6 +1542,13 @@ PAGES.macro = async main => {
     el.innerHTML = `<span class="dot ${cls}"></span>${!st.on ? 'Spente' : !st.active ? 'Scegli un profilo' : st.fg ? (st.running?.length ? `${st.running.length} in esecuzione` : 'Pronte') : 'In pausa: Diablo IV non è in primo piano'}`;
     $('#mactname') && ($('#mactname').textContent = st.profile || 'nessuno');
     $$('.mbind[data-id]', main).forEach(c => c.classList.toggle('run', (st.running || []).includes(c.dataset.id)));
+    const ad = $('#madmin'), bad = !st.admin && (st.diabloAdmin || st.sendErr), key = bad ? 'bad' : st.admin ? 'ok' : 'off';
+    if (ad && ad.dataset.k !== key) {
+      ad.dataset.k = key;
+      ad.innerHTML = bad ? `<div class="warnbox" style="margin-bottom:14px;align-items:center">${IC.warn}<div style="flex:1"><b>Diablo IV gira come amministratore</b>: Windows non lascia che Hellrise prema i tasti nel gioco. Riavvia Hellrise come amministratore (Windows ti chiede conferma).</div><button class="btn pri" data-admin>Riavvia come amministratore</button></div>`
+        : st.admin ? '' : `<div class="muted" style="font-size:12px;margin:-6px 0 12px">Se premendo l'attivatore in gioco non succede niente: <a href="#" data-admin>riavvia Hellrise come amministratore</a>.</div>`;
+      $$('[data-admin]', ad).forEach(b => b.onclick = async ev => { ev.preventDefault(); try { await post('/api/macro/admin', {}); toast('Riavvio come amministratore…'); } catch (x) { toast(x.message); } });
+    }
   };
   paintStat();
   $('#mon').onchange = ev => setState({ on: ev.target.checked });

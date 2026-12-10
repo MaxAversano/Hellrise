@@ -61,10 +61,12 @@ func parseMacroKey(s string) (mods []uint16, key uint16, ok bool) {
 // profilo in uso, tenuto in memoria per il motore delle macro
 var macroCur struct {
 	sync.RWMutex
-	set     MacroSet
-	profile *MacroProfile
-	running map[string]bool // id degli attivatori accesi
-	fg      bool
+	set         MacroSet
+	profile     *MacroProfile
+	running     map[string]bool // id degli attivatori accesi
+	fg          bool
+	diabloAdmin bool // Diablo IV è amministratore e Hellrise no: Windows blocca i tasti
+	sendErr     bool // SendInput rifiutato almeno una volta
 }
 
 func macroReload() {
@@ -89,12 +91,15 @@ type macroStateOut struct {
 	Profile string   `json:"profile"`
 	Running []string `json:"running"`
 	Fg      bool     `json:"fg"`
+	Admin   bool     `json:"admin"`       // Hellrise gira come amministratore
+	DAdmin  bool     `json:"diabloAdmin"` // Diablo IV amministratore, Hellrise no
+	SendErr bool     `json:"sendErr"`
 }
 
 func macroState() macroStateOut {
 	macroCur.RLock()
 	defer macroCur.RUnlock()
-	o := macroStateOut{MacroSet: macroCur.set, Running: []string{}, Fg: macroCur.fg}
+	o := macroStateOut{MacroSet: macroCur.set, Running: []string{}, Fg: macroCur.fg, Admin: isAdmin(), DAdmin: macroCur.diabloAdmin, SendErr: macroCur.sendErr}
 	if macroCur.profile != nil {
 		o.Profile = macroCur.profile.Name
 		for _, b := range macroCur.profile.Binds {

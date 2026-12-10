@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +21,68 @@ var (
 	pSendInput       = u32.NewProc("SendInput")
 	pMapVirtualKey   = u32.NewProc("MapVirtualKeyW")
 	pTimeBeginPeriod = winmm.NewProc("timeBeginPeriod")
+	pGetWinPid       = u32.NewProc("GetWindowThreadProcessId")
+	pOpenProcess     = k32.NewProc("OpenProcess")
+	pCloseHandle2    = k32.NewProc("CloseHandle")
+	pOpenProcToken   = syscall.NewLazyDLL("advapi32.dll").NewProc("OpenProcessToken")
+	pGetTokenInfo    = syscall.NewLazyDLL("advapi32.dll").NewProc("GetTokenInformation")
+	pShellExecute    = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
 	macroDirty       atomic.Bool
+	sendFail         atomic.Bool
 )
+
+// il processo gira come amministratore? known=false se Windows non lo dice (processo protetto o più alto)
+func procElevated(h uintptr) (elev, known bool) {
+	var tok uintptr
+	if r, _, _ := pOpenProcToken.Call(h, 0x0008, uintptr(unsafe.Pointer(&tok))); r == 0 { // TOKEN_QUERY
+		return false, false
+	}
+	defer pCloseHandle2.Call(tok)
+	var v, n uint32
+	if r, _, _ := pGetTokenInfo.Call(tok, 20, uintptr(unsafe.Pointer(&v)), 4, uintptr(unsafe.Pointer(&n))); r == 0 { // TokenElevation
+		return false, false
+	}
+	return v != 0, true
+}
+
+func selfElevated() bool {
+	h, _ := syscall.GetCurrentProcess()
+	e, _ := procElevated(uintptr(h))
+	return e
+}
+
+// Diablo IV (finestra in primo piano) gira come amministratore?
+func foregroundElevated() (elev, known bool) {
+	w, _, _ := pGetForegroundWindow.Call()
+	var pid uint32
+	pGetWinPid.Call(w, uintptr(unsafe.Pointer(&pid)))
+	if pid == 0 {
+		return false, false
+	}
+	h, _, _ := pOpenProcess.Call(0x1000, 0, uintptr(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if h == 0 {
+		return true, false // non si apre nemmeno in lettura: di solito vuol dire che è più "alto" di Hellrise
+	}
+	defer pCloseHandle2.Call(h)
+	return procElevated(h)
+}
+
+// riavvia Hellrise come amministratore (Windows chiede conferma)
+func relaunchAsAdmin() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString("cmd.exe")
+	args, _ := syscall.UTF16PtrFromString(`/c ping -n 3 127.0.0.1 >nul & start "" "` + exe + `"`)
+	r, _, _ := pShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(args)), 0, 0)
+	if r <= 32 {
+		return fmt.Errorf("avvio come amministratore annullato")
+	}
+	go func() { time.Sleep(200 * time.Millisecond); appExit() }()
+	return nil
+}
 
 func macroChanged() { macroDirty.Store(true) }
 
@@ -69,7 +131,14 @@ func sendKey(vk uint16, up bool) {
 	if isMouseVK(vk) {
 		in = mouseInput(vk, up)
 	}
-	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), 40)
+	n, _, e := pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), 40)
+	if n == 0 && !sendFail.Swap(true) {
+		log.Printf("macro: Windows ha rifiutato i tasti (%v): di solito Diablo IV gira come amministratore e Hellrise no", e)
+		macroCur.Lock()
+		macroCur.sendErr = true
+		macroCur.Unlock()
+		macroChanged()
+	}
 }
 
 // conteggio dei tasti tenuti giù: due azioni con Shift non si rilasciano lo Shift a vicenda
@@ -120,6 +189,9 @@ func releaseAll() {
 }
 
 func keyIsDown(vk uint16) bool {
+	if hookOK.Load() {
+		return physKey[vk&0xFF].Load()
+	}
 	r, _, _ := pGetAsyncKeyState.Call(uintptr(vk))
 	return r&0x8000 != 0
 }
@@ -204,6 +276,7 @@ func (rb *runBind) end() {
 
 func startMacroEngine() {
 	pTimeBeginPeriod.Call(1)
+	go startInputHooks()
 	macroReload()
 	go macroLoop()
 }
@@ -250,8 +323,15 @@ func macroLoop() {
 			nf := set.Anywhere || diabloForeground()
 			if nf != fg {
 				fg = nf
+				da := false
+				if fg && !set.Anywhere {
+					e, known := foregroundElevated()
+					da = e && !selfElevated()
+					log.Printf("macro: Diablo IV in primo piano (amministratore: %v, certo: %v; Hellrise amministratore: %v)", e, known, selfElevated())
+				}
 				macroCur.Lock()
 				macroCur.fg = fg
+				macroCur.diabloAdmin = da
 				macroCur.Unlock()
 				macroChanged()
 			}
@@ -292,9 +372,11 @@ func macroLoop() {
 				want = rb == nil
 			}
 			if want && rb == nil {
+				log.Printf("macro: %s → avvio \"%s\" (%d tasti)", b.Trigger, b.Name, len(b.Actions))
 				running[b.ID] = startBind(b, trig)
 				changed = true
 			} else if !want && rb != nil {
+				log.Printf("macro: %s → stop \"%s\"", b.Trigger, b.Name)
 				rb.end()
 				delete(running, b.ID)
 				changed = true
@@ -361,3 +443,7 @@ func drawMacro(hdc uintptr, o OverlaySet, sc func(float64) int32, k float64) rec
 	}
 	return rect{x, y, x + w, y + h}
 }
+
+var adminOnce = sync.OnceValue(selfElevated)
+
+func isAdmin() bool { return adminOnce() }

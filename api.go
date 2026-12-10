@@ -382,6 +382,14 @@ func setupAPI(mux *http.ServeMux) {
 	})
 
 	// stato del motore delle macro; POST accende/spegne, sceglie il profilo, il tasto di emergenza
+	mux.HandleFunc("/api/macro/admin", func(w http.ResponseWriter, r *http.Request) {
+		if err := relaunchAsAdmin(); err != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+	})
+
 	mux.HandleFunc("/api/macro/state", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			var in map[string]json.RawMessage

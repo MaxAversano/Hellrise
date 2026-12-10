@@ -24,10 +24,12 @@ func openURL(u string)                          {}
 func openFolder(p string)                       {}
 func hiddenCmd(n string, a ...string) *exec.Cmd { return exec.Command(n, a...) }
 
-func startOverlay()         {}
-func startMacroEngine()     { macroReload() }
-func macroChanged()         {}
-func reloadOverlayParagon() {}
+func startOverlay()          {}
+func startMacroEngine()      { macroReload() }
+func macroChanged()          {}
+func isAdmin() bool          { return false }
+func relaunchAsAdmin() error { return nil }
+func reloadOverlayParagon()  {}
 
 func openGuideWindow(u string) {}
 
