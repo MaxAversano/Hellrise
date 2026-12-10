@@ -1501,6 +1501,18 @@ function rowsToBind(rows) {
   return { id: '', name: 'Abilità', trigger: 'F2', tmode: 'toggle', on: true,
     actions: (rows || []).filter(r => r.on && r.key).map(r => ({ key: r.key, mode: r.mode === 'Hold' ? 'hold' : 'click', holdMs: 30, repeatMs: r.mode === 'Hold' ? 0 : (r.delayMs || 500), label: r.skill, on: true })) };
 }
+// salvataggio automatico del profilo aperto (le macro in gioco usano subito le modifiche)
+function macroSaveSoon(ui, ms = 500) {
+  clearTimeout(ui.st); ui.dirty = true;
+  ui.st = setTimeout(() => macroSaveNow(ui), ms);
+}
+async function macroSaveNow(ui) {
+  clearTimeout(ui.st);
+  const e = ui.edit; if (!e || !ui.dirty) return;
+  ui.dirty = false; delete e.rows;
+  try { const saved = await post('/api/macro', e); if (!e.id) { e.id = saved.id; ui.sel = saved.id; if (S.page === 'macro') PAGES.macro($('#main')); } const t = $('#msaved'); if (t) { t.textContent = '✓ Salvato'; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1500); } }
+  catch (x) { ui.dirty = true; toast('Non salvato: ' + x.message); }
+}
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function newProfile(cls) { return { id: '', name: 'Nuovo profilo', class: cls || 'Barbarian', build: '', notes: '', binds: [{ id: uid(), name: 'Rotazione', trigger: 'F2', tmode: 'toggle', on: true, actions: [{ key: 'Q', mode: 'click', holdMs: 30, repeatMs: 500, on: true }] }] }; }
 
@@ -1508,7 +1520,7 @@ PAGES.macro = async main => {
   let list = [], st = {};
   try { [list, st] = await Promise.all([api('/api/macro'), api('/api/macro/state')]); } catch { }
   const ui = S.ui.macro ||= { sel: null, cls: '', q: '' };
-  if (S.ui.macroDraft) { ui.edit = S.ui.macroDraft; S.ui.macroDraft = null; ui.sel = null; ui.dirty = true; }
+  if (S.ui.macroDraft) { ui.edit = S.ui.macroDraft; S.ui.macroDraft = null; ui.sel = null; macroSaveSoon(ui, 50); }
   if (!ui.edit && ui.sel) ui.edit = structuredClone(list.find(x => x.id === ui.sel) || null);
   const e = ui.edit;
   if (e && !e.binds?.length && e.rows?.length) { e.binds = [Object.assign(rowsToBind(e.rows), { id: uid() })]; }
@@ -1556,11 +1568,10 @@ PAGES.macro = async main => {
   $('#mpanic').onclick = ev => mkCapture(ev.currentTarget, false, k => setState({ panic: k }).then(() => PAGES.macro(main)));
   $$('.mcls button', main).forEach(b => b.onclick = () => { ui.cls = b.dataset.c; PAGES.macro(main); });
   $('#mq').oninput = ev => { ui.q = ev.target.value; clearTimeout(ui.qt); ui.qt = setTimeout(() => { PAGES.macro(main).then(() => { const q = $('#mq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }); }, 250); };
-  const leave = () => !ui.dirty || confirmLeave();
-  const confirmLeave = () => { toast('Modifiche non salvate: premi Salva o Annulla'); return false; };
-  $('#mnew').onclick = () => { if (!leave()) return; const c = CLASSES.find(([k]) => k === ui.cls); ui.edit = newProfile(c ? c[1] : (S.st.settings?.class ? CLASSES.find(([k]) => k === S.st.settings.class)?.[1] : '')); ui.sel = null; ui.dirty = true; PAGES.macro(main); };
+  const leave = () => { macroSaveNow(ui); return true; };
+  $('#mnew').onclick = () => { if (!leave()) return; const c = CLASSES.find(([k]) => k === ui.cls); ui.edit = newProfile(c ? c[1] : (S.st.settings?.class ? CLASSES.find(([k]) => k === S.st.settings.class)?.[1] : '')); ui.sel = null; macroSaveSoon(ui, 50); PAGES.macro(main); };
   $('#mfrom').onclick = () => { location.hash = '#/blist'; toast('Apri una build Maxroll e premi "Suggerisci profilo macro"'); };
-  $$('.mrow[data-id]', main).forEach(r => r.onclick = () => { if (!leave()) return; ui.sel = r.dataset.id; ui.edit = null; ui.dirty = false; PAGES.macro(main); });
+  $$('.mrow[data-id]', main).forEach(r => r.onclick = () => { if (!leave()) return; ui.sel = r.dataset.id; ui.edit = null; PAGES.macro(main); });
 
   // aggiorna lo stato mentre la pagina è aperta
   clearInterval(ui.timer);
@@ -1609,19 +1620,19 @@ PAGES.macro = async main => {
     </div>`).join('')}</div>
     <button class="btn" id="mbadd">${IC.plus} Nuovo attivatore</button>
     <label class="field" style="margin-top:14px"><span>Note</span><textarea class="inp" id="mnotes">${esc(e.notes || '')}</textarea></label>
-    <div class="row" style="margin-top:16px;gap:8px"><button class="btn pri" id="msave">Salva profilo</button>${ui.dirty ? '<button class="btn ghost" id="mundo">Annulla modifiche</button>' : ''}${e.id ? `<button class="btn" id="mdup">${IC.copy} Duplica profilo</button>` : ''}<span class="sp"></span>${e.id ? `<button class="btn ghost" id="mdel">${IC.trash} Elimina</button>` : ''}</div>`;
+    <div class="row" style="margin-top:16px;gap:8px"><span class="msaved" id="msaved">Le modifiche si salvano da sole</span>${e.id ? `<button class="btn" id="mdup">${IC.copy} Duplica profilo</button>` : ''}<span class="sp"></span>${e.id ? `<button class="btn ghost" id="mdel">${IC.trash} Elimina</button>` : ''}</div>`;
   const warn = () => { const c = conflicts(); $('#mwarn').innerHTML = c.length ? `<div class="warnbox" style="margin-top:12px">${IC.warn}<div>${c.map(esc).join('<br>')}</div></div>` : ''; };
   warn();
   const read = () => {
     e.name = $('#mname').value.trim() || 'Profilo'; e.class = $('#mclass').value; e.notes = $('#mnotes').value;
-    $$('.mbind', ed).forEach(c => { const b = e.binds[+c.dataset.bi]; $$('.mbh [data-bk]', c).forEach(i => b[i.dataset.bk] = i.type === 'checkbox' ? i.checked : i.value);
-      $$('tr[data-ai]', c).forEach(tr => { const a = b.actions[+tr.dataset.ai]; $$('[data-ak]', tr).forEach(i => a[i.dataset.ak] = i.type === 'checkbox' ? i.checked : Math.max(0, +i.value || 0)); }); });
+    $$('.mbind', ed).forEach(c => { const b = e.binds[+c.dataset.bi]; if (!b) return; $$('.mbh [data-bk]', c).forEach(i => b[i.dataset.bk] = i.type === 'checkbox' ? i.checked : i.value);
+      $$('tr[data-ai]', c).forEach(tr => { const a = b.actions[+tr.dataset.ai]; if (!a) return; $$('[data-ak]', tr).forEach(i => a[i.dataset.ak] = i.type === 'checkbox' ? i.checked : Math.max(0, +i.value || 0)); }); });
   };
-  const redraw = () => { read(); ui.dirty = true; PAGES.macro(main); };
+  const redraw = () => { macroSaveSoon(ui); PAGES.macro(main); }; // chi la chiama ha già letto i campi
   const B = el => e.binds[+el.closest('.mbind').dataset.bi];
   const A = el => B(el).actions[+el.closest('tr').dataset.ai];
-  ed.addEventListener('input', () => { ui.dirty = true; });
-  ed.addEventListener('change', ev => { if (ev.target.matches('[data-bk="on"],[data-ak="on"],[data-bk="tmode"]')) redraw(); else { read(); warn(); } });
+  ed.addEventListener('input', () => { read(); macroSaveSoon(ui, 800); });
+  ed.addEventListener('change', ev => { if (ev.target.matches('[data-bk="on"],[data-ak="on"],[data-bk="tmode"]')) { read(); redraw(); } else { read(); warn(); } });
   $$('[data-trig]', ed).forEach(bt => bt.onclick = () => mkCapture(bt, false, k => { read(); B(bt).trigger = k; redraw(); }));
   $$('[data-akey]', ed).forEach(bt => bt.onclick = () => mkCapture(bt, true, k => { read(); const a = A(bt), cur = mkSplit(a.key), n = mkSplit(k); a.key = mkJoin(n.mods.length ? n.mods : cur.mods, n.key); redraw(); }));
   $$('[data-mod]', ed).forEach(bt => bt.onclick = () => { read(); const a = A(bt), sp = mkSplit(a.key), m = bt.dataset.mod; const mods = sp.mods.includes(m) ? sp.mods.filter(x => x !== m) : sp.mods.concat(m); a.key = mkJoin(mods, sp.key); redraw(); });
@@ -1631,12 +1642,10 @@ PAGES.macro = async main => {
   $$('[data-bdel]', ed).forEach(bt => bt.onclick = () => { read(); e.binds.splice(+bt.dataset.bdel, 1); redraw(); });
   $$('[data-bdup]', ed).forEach(bt => bt.onclick = () => { read(); const c = structuredClone(e.binds[+bt.dataset.bdup]); c.id = uid(); c.trigger = ''; c.name = (c.name || '') + ' (copia)'; e.binds.splice(+bt.dataset.bdup + 1, 0, c); redraw(); });
   $('#mbadd').onclick = () => { read(); const used = new Set(e.binds.map(b => b.trigger)); const f = ['F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'MB4', 'MB5'].find(k => !used.has(k)) || ''; e.binds.push({ id: uid(), name: '', trigger: f, tmode: 'toggle', on: true, actions: [{ key: 'LMB', mode: 'click', holdMs: 30, repeatMs: 200, on: true }] }); redraw(); };
-  const save = async () => { read(); delete e.rows; const saved = await post('/api/macro', e); ui.sel = saved.id; ui.edit = null; ui.dirty = false; return saved; };
-  $('#msave').onclick = async () => { try { await save(); toast('Profilo salvato'); PAGES.macro(main); } catch (x) { toast(x.message); } };
+  const save = async () => { read(); delete e.rows; clearTimeout(ui.st); ui.dirty = false; const saved = await post('/api/macro', e); e.id = saved.id; ui.sel = saved.id; return saved; };
   $('#muse').onclick = async () => { try { const s = await save(); await post('/api/macro/state', { active: s.id, on: true }); toast(`"${s.name}" in uso: premi gli attivatori in gioco`); PAGES.macro(main); } catch (x) { toast(x.message); } };
-  $('#mundo')?.addEventListener('click', () => { ui.edit = null; ui.dirty = false; if (!ui.sel) ui.sel = null; PAGES.macro(main); });
-  $('#mdup')?.addEventListener('click', () => { read(); const c = structuredClone(e); c.id = ''; c.name += ' (copia)'; c.binds.forEach(b => b.id = uid()); ui.edit = c; ui.sel = null; ui.dirty = true; PAGES.macro(main); });
-  $('#mdel')?.addEventListener('click', async ev => { const b = ev.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.innerHTML = 'Sicuro? Premi di nuovo'; return; } try { await post('/api/macro?delete=1', { id: e.id }); if (st.active === e.id) await post('/api/macro/state', { active: '' }); ui.sel = null; ui.edit = null; ui.dirty = false; PAGES.macro(main); } catch { } });
+  $('#mdup')?.addEventListener('click', () => { read(); const c = structuredClone(e); c.id = ''; c.name += ' (copia)'; c.binds.forEach(b => b.id = uid()); macroSaveNow(ui); ui.edit = c; ui.sel = null; macroSaveSoon(ui, 50); PAGES.macro(main); });
+  $('#mdel')?.addEventListener('click', async ev => { const b = ev.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.innerHTML = 'Sicuro? Premi di nuovo'; return; } try { await post('/api/macro?delete=1', { id: e.id }); if (st.active === e.id) await post('/api/macro/state', { active: '' }); clearTimeout(ui.st); ui.sel = null; ui.edit = null; ui.dirty = false; PAGES.macro(main); } catch { } });
 };
 
 // ---------------------------------------------------------------- overlay in gioco
